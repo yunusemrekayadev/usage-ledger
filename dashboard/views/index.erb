@@ -1,0 +1,124 @@
+<main class="shell">
+  <section class="hero" aria-labelledby="page-title">
+    <div>
+      <h1 id="page-title"><%= t(:title) %></h1>
+      <p><%= t(:intro) %></p>
+    </div>
+    <form class="filters" method="get" action="/">
+      <input type="hidden" name="lang" value="<%= @lang %>">
+      <label><span><%= t(:workspace) %></span><select name="account">
+        <% @report.accounts.each do |account| %>
+          <option value="<%= escape(account.fetch('slug')) %>" <%= 'selected' if account == @report.account %>><%= escape(account.fetch('name')) %></option>
+        <% end %>
+      </select></label>
+      <label><span><%= t(:month) %></span><select name="month">
+        <% t(:months).each_with_index do |month, index| %>
+          <option value="<%= format('%02d', index + 1) %>" <%= 'selected' if index + 1 == @report.period.start.month %>><%= month %></option>
+        <% end %>
+      </select></label>
+      <label class="year"><span><%= t(:year) %></span><input type="number" name="year" min="2000" max="2099" value="<%= @report.period.start.year %>" required></label>
+      <button class="primary"><%= t(:apply) %></button>
+    </form>
+  </section>
+
+  <dl class="summary">
+    <div class="metric featured"><dt><%= t(:estimate) %></dt><dd data-total="<%= @report.total_cents %>"><%= money(@report.total_cents) %></dd></div>
+    <div class="metric"><dt><%= t(:activity_count) %></dt><dd data-event-count="<%= @report.event_count %>"><%= number(@report.event_count) %></dd></div>
+    <div class="metric"><dt><%= t(:hours) %></dt><dd><%= number(@report.hours) %></dd></div>
+    <div class="metric"><dt><%= t(:queued) %></dt><dd data-pending="<%= @report.pending %>"><%= number(@report.pending) %></dd></div>
+  </dl>
+  <% if @report.pending > 0 %><p class="pending" role="status"><%= t(:pending_hint) %></p><% end %>
+
+  <div class="primary-grid">
+    <section class="panel trend-panel" aria-labelledby="trend-title">
+      <div class="panel-header"><div><h2 id="trend-title"><%= t(:trend) %></h2><p><%= t(:trend_hint) %></p></div><span class="currency">USD</span></div>
+      <% if @report.trend.empty? %>
+        <p class="empty"><%= t(:no_trend) %></p>
+      <% else %>
+        <% chart = cells; peak = chart.map(&:last).max; step = 408.0 / chart.length %>
+        <div class="chart">
+          <svg role="img" viewBox="0 0 480 176" aria-labelledby="chart-title">
+            <title id="chart-title"><%= t(:trend) %></title>
+            <% [32, 83, 134].each_with_index do |y, index| %>
+              <line x1="58" x2="466" y1="<%= y %>" y2="<%= y %>" class="guide"></line>
+              <text x="0" y="<%= y + 4 %>" class="chart-value"><%= money(peak * (2 - index) / 2) %></text>
+            <% end %>
+            <% chart.each_with_index do |(date, cents), index| %>
+              <% height = peak.zero? ? 0 : (cents * 102.0 / peak).round(1); width = [step * 0.7, 27].min; x = 58 + index * step + (step - width) / 2 %>
+              <rect x="<%= x %>" y="<%= 134 - height %>" width="<%= width %>" height="<%= height %>" rx="3" class="bar <%= 'bar-last' if index == chart.length - 1 %>">
+                <title><%= date.iso8601 %> · <%= money(cents) %></title>
+              </rect>
+              <% if index.even? || index == chart.length - 1 %><text x="<%= x + width / 2 %>" y="153" text-anchor="middle"><%= date.strftime('%d') %></text><% end %>
+            <% end %>
+          </svg>
+          <details class="chart-data">
+            <summary><%= t(:trend) %> · <%= t(:amount) %></summary>
+            <ul>
+              <% chart.each do |date, cents| %><li><time datetime="<%= date.iso8601 %>"><%= date.iso8601 %></time><strong><%= money(cents) %></strong></li><% end %>
+            </ul>
+          </details>
+        </div>
+      <% end %>
+    </section>
+
+    <section class="panel invoice-panel" aria-labelledby="invoice-title">
+      <div class="panel-header"><div><h2 id="invoice-title" tabindex="-1"><%= t(:invoice) %></h2><p><%= escape(@report.account.fetch('name')) %> · <%= @report.period.key %></p></div></div>
+      <div class="table-wrap">
+        <table class="invoice">
+          <thead><tr><th scope="col"><%= t(:meter) %></th><th scope="col"><%= t(:unit) %></th><th scope="col"><%= t(:amount) %></th></tr></thead>
+          <tbody>
+            <% @report.meters.each do |meter| %>
+              <tr data-meter="<%= escape(meter.fetch('code')) %>">
+                <th scope="row"><%= escape(meter_name(meter)) %><small><%= money(meter.fetch('price_cents')) %> / <%= escape(meter.fetch("unit_#{@lang}")) %></small></th>
+                <td class="units" data-quantity="<%= meter.fetch('quantity').to_i %>"><%= number(meter.fetch('quantity')) %></td>
+                <td><strong><%= money(meter.fetch('quantity').to_i * meter.fetch('price_cents').to_i) %></strong></td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot><tr><th scope="row" colspan="2"><%= t(:total) %></th><td><strong><%= money(@report.total_cents) %></strong></td></tr></tfoot>
+        </table>
+      </div>
+      <p class="footnote"><%= t(:currency) %></p>
+    </section>
+  </div>
+
+  <div class="lower-grid">
+    <section class="panel activity" aria-labelledby="activity-title">
+      <div class="panel-header"><div><h2 id="activity-title"><%= t(:activity) %></h2><p><%= t(:recent) %> · UTC</p></div></div>
+      <% if @report.activity.empty? %>
+        <p class="empty"><%= t(:no_events) %></p>
+      <% else %>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col"><%= t(:meter) %></th><th scope="col"><%= t(:unit) %></th><th scope="col"><%= t(:occurred) %></th><th scope="col"><%= t(:received) %></th><th scope="col"><%= t(:timing) %></th></tr></thead>
+            <tbody>
+              <% @report.activity.each do |event| %>
+                <tr data-event-id="<%= escape(event.fetch('event_id')) %>">
+                  <th scope="row"><%= escape(meter_name(event)) %></th><td><%= number(event.fetch('quantity')) %></td>
+                  <td><time datetime="<%= Time.parse(event.fetch('occurred_at')).utc.iso8601 %>"><%= timestamp(event.fetch('occurred_at')) %></time></td>
+                  <td><time datetime="<%= Time.parse(event.fetch('received_at')).utc.iso8601 %>"><%= timestamp(event.fetch('received_at')) %></time></td>
+                  <td><span class="badge <%= 'late' if event.fetch('late') == 't' %>"><%= t(event.fetch('late') == 't' ? :late : :on_time) %></span></td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+    </section>
+
+    <section class="panel controls" aria-labelledby="controls-title"
+      data-account="<%= escape(@report.account.fetch('slug')) %>" data-period="<%= @report.period.key %>"
+      data-accepted="<%= t(:accepted) %>" data-duplicate="<%= t(:duplicate_result) %>"
+      data-replayed="<%= t(:replayed) %>" data-failed="<%= t(:failed) %>" data-future="<%= t(:future) %>">
+      <div class="panel-header"><div><h2 id="controls-title"><%= t(:controls) %></h2><p><%= t(:control_hint) %></p></div></div>
+      <div class="control-content">
+        <p class="sample"><span class="sample-dot"></span><%= t(:sample) %></p>
+        <button class="primary" type="button" data-action="late"><%= t(:send) %></button>
+        <button class="secondary" type="button" data-action="duplicate" disabled><%= t(:duplicate) %></button>
+        <button class="secondary" type="button" data-action="replay"><%= t(:replay) %></button>
+        <p class="message" role="status" aria-live="polite"></p>
+        <a class="refresh" href=""><%= t(:refresh) %> ↻</a>
+      </div>
+    </section>
+  </div>
+</main>

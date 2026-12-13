@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="<%= @lang %>">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#151c30">
+  <title>Usage Ledger · <%= t(:title) %></title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/ledger.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#invoice-title"><%= t(:skip) %></a>
+  <header class="topbar">
+    <div class="shell bar-inner">
+      <a class="brand" href="/?lang=<%= @lang %>"><img src="/mark.svg" alt="" width="36" height="36"><span>Usage<strong> Ledger</strong></span></a>
+      <div class="header-actions">
+        <span class="demo"><i></i><%= t(:demo) %></span>
+        <nav class="language" aria-label="Language / Dil">
+          <% %w[en tr].each do |language| %>
+            <% path = Rack::Utils.build_query({ lang: language, account: @report&.account&.fetch('slug'), period: @report&.period&.key }.compact) %>
+            <a lang="<%= language %>" href="/?<%= escape(path) %>" aria-current="<%= language == @lang ? 'page' : 'false' %>" aria-label="<%= language == 'tr' ? 'Türkçe' : 'English' %>"><%= language.upcase %></a>
+          <% end %>
+        </nav>
+      </div>
+    </div>
+  </header>
+  <%= yield %>
+</body>
+</html>

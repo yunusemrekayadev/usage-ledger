@@ -1,0 +1,10 @@
+.env
+compose.override.yml
+node_modules/
+test-results/
+TestResults/
+playwright-report/
+__pycache__/
+.pytest_cache/
+.coverage
+*.exe

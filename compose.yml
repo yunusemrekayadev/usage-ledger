@@ -1,0 +1,119 @@
+name: usage-ledger
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: usage_ledger
+      POSTGRES_USER: ledger_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - usage-data:/var/lib/postgresql
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U ledger_admin -d usage_ledger"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+  init:
+    image: postgres:18-alpine
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGDATABASE: usage_ledger
+      PGUSER: ledger_admin
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      LEDGER_WRITER_PASSWORD: ${LEDGER_WRITER_PASSWORD:?Set LEDGER_WRITER_PASSWORD in .env}
+      LEDGER_WORKER_PASSWORD: ${LEDGER_WORKER_PASSWORD:?Set LEDGER_WORKER_PASSWORD in .env}
+      LEDGER_READER_PASSWORD: ${LEDGER_READER_PASSWORD:?Set LEDGER_READER_PASSWORD in .env}
+    volumes:
+      - ./db:/migration:ro
+    entrypoint: [psql, -X, -v, ON_ERROR_STOP=1, --single-transaction, -f, /migration/schema.sql, -f, /migration/seed.sql, -f, /migration/roles.sql]
+  worker:
+    image: usage-ledger-worker:local
+    build:
+      context: worker
+      target: runtime
+    depends_on: &initialized
+      init:
+        condition: service_completed_successfully
+    environment: &worker_env
+      PGHOST: db
+      PGDATABASE: usage_ledger
+      PGSSLMODE: disable
+      PGUSER: ledger_worker
+      PGPASSWORD: ${LEDGER_WORKER_PASSWORD:?Set LEDGER_WORKER_PASSWORD in .env}
+  dashboard:
+    image: usage-ledger-dashboard:local
+    build:
+      context: dashboard
+      target: runtime
+    depends_on: *initialized
+    environment: &reader_env
+      PGHOST: db
+      PGDATABASE: usage_ledger
+      PGSSLMODE: disable
+      PGUSER: ledger_reader
+      PGPASSWORD: ${LEDGER_READER_PASSWORD:?Set LEDGER_READER_PASSWORD in .env}
+    healthcheck:
+      test: [CMD, ruby, -rnet/http, -e, "abort unless Net::HTTP.get_response(URI('http://127.0.0.1:4567/health')).is_a?(Net::HTTPSuccess)"]
+      interval: 4s
+      timeout: 3s
+      retries: 25
+  app:
+    image: usage-ledger-ingest:local
+    build:
+      context: .
+      dockerfile: ingest/Dockerfile
+      target: runtime
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      dashboard:
+        condition: service_healthy
+      worker:
+        condition: service_started
+    environment: &writer_env
+      PGHOST: db
+      PGDATABASE: usage_ledger
+      PGSSLMODE: disable
+      PGUSER: ledger_writer
+      PGPASSWORD: ${LEDGER_WRITER_PASSWORD:?Set LEDGER_WRITER_PASSWORD in .env}
+      DASHBOARD_URL: http://dashboard:4567
+    ports:
+      - "127.0.0.1:${USAGE_LEDGER_PORT:-4219}:8080"
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/api/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  verify-go:
+    profiles: [verify]
+    build:
+      context: .
+      dockerfile: ingest/Dockerfile
+      target: verify
+    environment:
+      <<: *writer_env
+      LEDGER_INTEGRATION: "1"
+  verify-python:
+    profiles: [verify]
+    build:
+      context: worker
+      target: verify
+    volumes:
+      - ./db:/fixtures:ro
+    environment:
+      <<: *worker_env
+      LEDGER_INTEGRATION: "1"
+      LEDGER_ADMIN_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+  verify-ruby:
+    profiles: [verify]
+    build:
+      context: dashboard
+      target: verify
+    environment:
+      <<: *reader_env
+      LEDGER_INTEGRATION: "1"
+volumes:
+  usage-data:

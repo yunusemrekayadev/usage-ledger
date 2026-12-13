@@ -1,0 +1,88 @@
+name: Verify Usage Ledger
+
+on:
+  push:
+    branches: [main, dev, test]
+  pull_request:
+    branches: [main, dev, test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify Go, Python, Ruby and PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npx playwright install --with-deps chromium
+      - name: Generate temporary database credentials
+        run: |
+          for key in POSTGRES_PASSWORD LEDGER_WRITER_PASSWORD LEDGER_WORKER_PASSWORD LEDGER_READER_PASSWORD; do
+            printf '%s=%s\n' "$key" "$(openssl rand -hex 24)"
+          done > .env
+      - run: docker compose up --build -d --wait
+      - name: Run Go race checks and ingestion tests
+        shell: bash
+        run: |
+          mkdir -p TestResults
+          docker compose --profile verify run --rm --no-deps --build verify-go 2>&1 | tee TestResults/go-tests.txt
+      - name: Run Python aggregation and concurrency tests
+        shell: bash
+        run: docker compose --profile verify run --rm --no-deps --build verify-python 2>&1 | tee TestResults/python-tests.txt
+      - name: Run Ruby invoice and locale tests
+        shell: bash
+        run: docker compose --profile verify run --rm --no-deps --build verify-ruby 2>&1 | tee TestResults/ruby-tests.txt
+      - name: Run browser and accessibility tests
+        shell: bash
+        run: npm run test:e2e 2>&1 | tee TestResults/browser-tests.txt
+      - name: Export verified runtime images
+        run: docker image save usage-ledger-ingest:local usage-ledger-worker:local usage-ledger-dashboard:local | gzip -1 > usage-ledger-runtime.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: usage-ledger-runtime
+          path: usage-ledger-runtime.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: test-reports
+          path: TestResults/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: browser-diagnostics
+          path: test-results/browser/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Inspect services after failure
+        if: failure()
+        run: docker compose logs --tail 100
+      - name: Remove isolated services and database
+        if: always()
+        run: docker compose down --volumes
+
+  environment:
+    name: Record verified environment
+    if: github.event_name != 'pull_request' && contains(fromJSON('["main", "dev", "test"]'), github.ref_name)
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ github.ref_name }}
+    steps:
+      - name: Record verified revision
+        env:
+          ENVIRONMENT_NAME: ${{ github.ref_name }}
+          REVISION: ${{ github.sha }}
+        run: printf '### %s\nVerified Usage Ledger revision `%s`.\n' "$ENVIRONMENT_NAME" "$REVISION" >> "$GITHUB_STEP_SUMMARY"
